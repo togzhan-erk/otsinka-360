@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { collection, doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
   getArchivedCycles, getCycleFeedback, resumeCycle, duplicateCycle, deleteCycleCompletely,
@@ -13,6 +13,7 @@ import EmployeesStep from './EmployeesStep';
 import RoleAssignment from './RoleAssignment';
 import LaunchStep from './LaunchStep';
 import TalentMapTab, { TALENT_MAP_BASE_STEPS } from './TalentMapTab';
+import EnpsAdmin from './EnpsAdmin';
 import emailjs from '@emailjs/browser';
 import * as XLSX from 'xlsx';
 import {
@@ -42,6 +43,7 @@ const ASSESSMENT_360_CHILDREN = [
 function groupForTab(tab) {
   if (['setup', 'invitations', 'results'].includes(tab)) return 'assessment360';
   if (tab === 'talentMap') return 'talentMap';
+  if (tab === 'enps') return 'enps';
   if (['archive', 'clients'].includes(tab)) return 'settings';
   return null;
 }
@@ -89,7 +91,7 @@ function SidebarSubitem({ label, Icon, group, active, onClick, badge }) {
 }
 
 function AdminSidebar({
-  activeTab, onTabChange, isSuperadminUser, isTalentMapUser, sentCount, totalAssignments,
+  activeTab, onTabChange, isSuperadminUser, isTalentMapUser, isEnpsUser, sentCount, totalAssignments,
   talentMapStep, onTalentMapStepChange, currentUser, onLogout,
 }) {
   const [expandedGroup, setExpandedGroup] = useState(() => groupForTab(activeTab) || 'assessment360');
@@ -169,6 +171,23 @@ function AdminSidebar({
           </SidebarParent>
         )}
 
+        {isEnpsUser && (
+          <SidebarParent
+            label="Опрос вовлечённости"
+            Icon={Users}
+            group="tools"
+            open={expandedGroup === 'enps'}
+            onToggle={() => toggleGroup('enps')}
+          >
+            <SidebarSubitem
+              label="Опросы и явка"
+              group="tools"
+              active={activeTab === 'enps'}
+              onClick={() => onTabChange('enps')}
+            />
+          </SidebarParent>
+        )}
+
         <div className="admin-sidebar-disabled" title="Скоро">
           <Plus size={17} strokeWidth={2} />
           Добавить инструмент
@@ -240,6 +259,23 @@ function AdminDashboard({ employees, roleAssignments, submittedFeedback, cycleId
   // навигации решается тем же способом, что и сам доступ: пробуем прочитать
   // документ и по результату (успех/отказ) показываем или скрываем вкладку.
   const [talentMapAccess, setTalentMapAccess] = useState(null);
+  // Опрос вовлечённости: суперадмин видит всегда; остальные — если их email
+  // указан в allowedEmails хотя бы одной волны (запрос с array-contains
+  // разрешён правилами только для таких волн).
+  const [enpsAccess, setEnpsAccess] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser) return undefined;
+    if (isSuperadmin(currentUser)) {
+      setEnpsAccess(true);
+      return undefined;
+    }
+    let cancelled = false;
+    getDocs(query(collection(db, 'enpsWaves'), where('allowedEmails', 'array-contains', currentUser.email), limit(1)))
+      .then((snap) => { if (!cancelled) setEnpsAccess(!snap.empty); })
+      .catch(() => { if (!cancelled) setEnpsAccess(false); });
+    return () => { cancelled = true; };
+  }, [currentUser]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -478,6 +514,7 @@ function AdminDashboard({ employees, roleAssignments, submittedFeedback, cycleId
           onTabChange={setActiveTab}
           isSuperadminUser={isSuperadminUser}
           isTalentMapUser={isTalentMapUser}
+          isEnpsUser={enpsAccess}
           sentCount={sentCount}
           totalAssignments={totalAssignments}
           talentMapStep={talentMapStep}
@@ -771,6 +808,13 @@ function AdminDashboard({ employees, roleAssignments, submittedFeedback, cycleId
              связан с опросами 360 выше на этой странице. ── */}
         {activeTab === 'talentMap' && isTalentMapUser && (
           <TalentMapTab currentUser={currentUser} step={talentMapStep} onStepChange={setTalentMapStep} />
+        )}
+
+        {/* ── Опрос вовлечённости (eNPS): свой модуль и свои данные
+             (enpsWaves/*), не связан с 360 и Картой талантов. Доступ =
+             суперадмин ИЛИ email в allowedEmails волны. ── */}
+        {activeTab === 'enps' && enpsAccess && (
+          <EnpsAdmin currentUser={currentUser} isSuperadminUser={isSuperadminUser} />
         )}
 
         {/* ── Clients (superadmin only) ── */}

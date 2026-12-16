@@ -10,6 +10,8 @@ import EmployeeReport from './components/EmployeeReport';
 import TalentTaskList from './components/TalentTaskList';
 import TalentAssessmentForm from './components/TalentAssessmentForm';
 import TalentThankYouScreen from './components/TalentThankYouScreen';
+import EnpsForm, { EnpsInvalidLink } from './components/EnpsForm';
+import { fetchEnpsFormState } from './enps';
 import { db } from './firebase';
 import { doc, deleteDoc } from 'firebase/firestore';
 import {
@@ -41,6 +43,11 @@ console.log('[App] URL params captured at module load:', window.location.search,
 // effect or history.replaceState can clear it from the URL.
 const TALENT_TOKEN = _initialParams.get('talentToken');
 
+// Опрос вовлечённости (eNPS): личная ссылка вида ?enps=<waveId>.<секрет>.
+// Свой параметр и свои серверные эндпоинты (api/enps), независимо от 360 и
+// Карты талантов; захватывается здесь по той же причине, что и выше.
+const ENPS_TOKEN = _initialParams.get('enps');
+
 function App() {
   const [userRole, setUserRole] = useState(null);
   const [stage, setStage] = useState('roleSelector');
@@ -66,6 +73,9 @@ function App() {
   const [talentRaterName, setTalentRaterName] = useState('');
   const [talentTasks, setTalentTasks] = useState([]);
   const [talentCurrentTask, setTalentCurrentTask] = useState(null);
+
+  // Опрос вовлечённости: состояние формы по личной ссылке ({ waveStatus, title, used }).
+  const [enpsInfo, setEnpsInfo] = useState(null);
 
   // Auth state is independent of everything else — subscribe once and keep
   // it current for as long as the app is open. Rater routes never read this;
@@ -156,6 +166,30 @@ function App() {
       } catch (err) {
         console.error('[App] Error loading talent tasks:', err);
         setStage('invalidLink');
+      }
+    })();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Опрос вовлечённости (eNPS): открывается только через api/enps по личной
+  // ссылке, без входа и без обращений к Firestore из браузера.
+  useEffect(() => {
+    if (!ENPS_TOKEN) return;
+    window.history.replaceState({}, '', '/');
+    (async () => {
+      setUserRole('enpsRater');
+      setStage('enpsLoading');
+      try {
+        const res = await fetchEnpsFormState(ENPS_TOKEN);
+        if (!res.ok) {
+          console.warn('[App] eNPS form lookup failed:', res.data?.error);
+          setStage('enpsInvalid');
+          return;
+        }
+        setEnpsInfo(res.data);
+        setStage('enpsForm');
+      } catch (err) {
+        console.error('[App] Error loading eNPS form:', err);
+        setStage('enpsInvalid');
       }
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -408,7 +442,7 @@ function App() {
           <h1 className="app-logo-heading">
             <Logo className="app-logo" />
           </h1>
-          <p>Индивидуальный план развития на основе AI анализа</p>
+          {!ENPS_TOKEN && <p>Индивидуальный план развития на основе AI анализа</p>}
         </header>
       )}
 
@@ -419,7 +453,7 @@ function App() {
           />
         )}
 
-        {(stage === 'checkingProject' || stage === 'loadingRaterData' || stage === 'talentLoading' || (userRole === 'admin' && authUser === undefined)) && (
+        {(stage === 'checkingProject' || stage === 'loadingRaterData' || stage === 'talentLoading' || stage === 'enpsLoading' || (userRole === 'admin' && authUser === undefined)) && (
           <div className="container">
             <div className="card" style={{ textAlign: 'center', padding: '3rem' }}>
               <p style={{ color: 'var(--color-text-muted)', fontSize: '1.1rem' }}>Загрузка...</p>
@@ -491,6 +525,12 @@ function App() {
 
         {userRole === 'talentRater' && stage === 'talentThankYou' && (
           <TalentThankYouScreen onBackToList={handleBackToTalentList} />
+        )}
+
+        {stage === 'enpsInvalid' && <EnpsInvalidLink />}
+
+        {userRole === 'enpsRater' && stage === 'enpsForm' && enpsInfo && (
+          <EnpsForm token={ENPS_TOKEN} info={enpsInfo} />
         )}
 
         {userRole === 'admin' && authUser && stage === 'adminDashboard' && (

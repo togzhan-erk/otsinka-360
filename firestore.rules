@@ -241,5 +241,55 @@ service cloud.firestore {
         allow write: if false;
       }
     }
+
+    // Опрос вовлечённости (eNPS) — src/enps.js, api/enps.mjs. Отдельный модуль,
+    // не пересекается с cycles/* и talentMaps/*. Клиент только ЧИТАЕТ; все
+    // записи идут через api/enps.mjs (Admin SDK, который обходит эти правила),
+    // поэтому write везде запрещён.
+    //   enpsWaves/{waveId}          — волна (название, статус, счётчики,
+    //                                 allowedEmails — кому, кроме суперадмина,
+    //                                 открыт доступ).
+    //     └ invites/{secret}        — приглашения: ФИО, почта, used (ответил ли).
+    //                                 Сам ответ здесь НЕ хранится.
+    //     └ answers/{id}            — анонимные ответы: только числа, комментарий
+    //                                 и дата. Без токена, почты и имени.
+    // Доступ: суперадмин ИЛИ email из allowedEmails волны. Подколлекции берут
+    // доступ с родительской волны через get(). Как и в talentMaps, чтение
+    // разнесено на отдельные `allow read` (парсер консоли не принимает
+    // вложенные || и &&). Запрос списка волн для не-суперадмина должен
+    // содержать where('allowedEmails','array-contains', email) — иначе
+    // Firestore не может доказать, что все результаты подходят под правило.
+    match /enpsWaves/{waveId} {
+      allow read: if request.auth != null
+                  && request.auth.token.email == 'elctogzhan@gmail.com';
+
+      allow read: if request.auth != null
+                  && resource != null
+                  && request.auth.token.email in resource.data.allowedEmails;
+
+      allow write: if false;
+
+      match /invites/{inviteId} {
+        allow read: if request.auth != null
+                    && request.auth.token.email == 'elctogzhan@gmail.com';
+
+        allow read: if request.auth != null
+                    && request.auth.token.email in
+                       get(/databases/$(database)/documents/enpsWaves/$(waveId)).data.allowedEmails;
+
+        allow write: if false;
+      }
+
+      match /answers/{answerId} {
+        allow read: if request.auth != null
+                    && request.auth.token.email == 'elctogzhan@gmail.com';
+
+        allow read: if request.auth != null
+                    && request.auth.token.email in
+                       get(/databases/$(database)/documents/enpsWaves/$(waveId)).data.allowedEmails;
+
+        allow write: if false;
+      }
+    }
   }
 }
