@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { getAdminAuth, getAdminDb, SUPERADMIN_EMAIL, FieldValue } from './_lib/firebaseAdmin.mjs';
 import {
   getFormState, submitAnswers, canAccessWave, createWave, importInvites, removeInvite,
-  setWaveStatus, setWaveAccess, markSent, isValidWaveId,
+  setWaveStatus, setWaveAccess, markSent, sendInviteEmails, isValidWaveId,
 } from './_lib/enpsLogic.mjs';
 
 // Опрос вовлечённости (eNPS) — единый роутер модуля, по тому же принципу, что
@@ -18,11 +18,29 @@ import {
 //   POST {action:'set-status', idToken, waveId, status}
 //   POST {action:'set-access', idToken, waveId, emails}     — только суперадмин
 //   POST {action:'mark-sent', idToken, waveId, inviteIds, kind}
+//   POST {action:'send-emails', idToken, waveId, inviteIds (до 20), kind:'invite'|'reminder'}
+//        — письма уходят по SMTP (переменные SMTP_* в Vercel), без сторонних лимитов
 //
 // Прямой записи в Firestore из браузера для этого модуля нет: все записи
 // идут только отсюда (Admin SDK), правила Firestore дают клиенту лишь чтение.
 
 const randomHex = (bytes) => randomBytes(bytes).toString('hex');
+
+const ENPS_BASE_URL = 'https://otsinka-360.vercel.app';
+const buildLink = (waveId, secret) => `${ENPS_BASE_URL}/?enps=${waveId}.${secret}`;
+
+// SMTP-транспорт создаётся только при отправке и подгружает nodemailer лениво:
+// так публичная форма опроса работает, даже если почта ещё не настроена.
+async function createMailer() {
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM } = process.env;
+  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return { error: 'Почта не настроена: добавьте SMTP_HOST, SMTP_USER и SMTP_PASS в настройках Vercel.' };
+  const nodemailer = (await import('nodemailer')).default;
+  const port = Number(SMTP_PORT) || 465;
+  const transporter = nodemailer.createTransport({
+    host: SMTP_HOST, port, secure: port === 465, auth: { user: SMTP_USER, pass: SMTP_PASS },
+  });
+  return { transporter, from: SMTP_FROM || SMTP_USER };
+}
 
 const FORM_ERRORS = {
   notFound: 'Ссылка недействительна или устарела.',
@@ -178,6 +196,18 @@ async function handleAdminAction(req, res, body) {
     }
     if (action === 'mark-sent') {
       sendResult(res, await markSent(auth.db, FieldValue, { waveId: body.waveId, inviteIds: body.inviteIds, kind: body.kind }));
+      return;
+    }
+    if (action === 'send-emails') {
+      const mailer = await createMailer();
+      if (mailer.error) {
+        res.status(503).json({ error: mailer.error });
+        return;
+      }
+      sendResult(res, await sendInviteEmails(auth.db, FieldValue, {
+        waveId: body.waveId, inviteIds: body.inviteIds, kind: body.kind,
+        transporter: mailer.transporter, from: mailer.from, buildLink,
+      }));
       return;
     }
     res.status(400).json({ error: 'Неизвестное действие' });

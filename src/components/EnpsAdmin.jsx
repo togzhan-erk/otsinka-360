@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, getDocs, onSnapshot, query, where } from 'firebase/firestore';
-import emailjs from '@emailjs/browser';
 import * as XLSX from 'xlsx';
 import { Copy, Check, Upload, Send, Bell, Trash2, Play, Lock, Plus, ArrowLeft } from 'lucide-react';
 import { db } from '../firebase';
 import { buildEnpsLink, enpsAdminCall } from '../enps';
+import EnpsResults from './EnpsResults';
 import '../enps.css';
 
 // Экран администратора для опроса вовлечённости: волны, загрузка списка
@@ -14,9 +14,7 @@ import '../enps.css';
 // отдельно и сюда не загружаются.
 
 const STATUS_LABEL = { draft: 'Черновик', open: 'Идёт', closed: 'Закрыт' };
-const SEND_DELAY_MS = 350;
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const SEND_CHUNK = 6;
 
 function StatusPill({ status }) {
   return <span className={`enps-pill ${status}`}>{STATUS_LABEL[status] || status}</span>;
@@ -163,40 +161,29 @@ function EnpsAdmin({ currentUser, isSuperadminUser }) {
     }
   };
 
-  // Письма уходят из браузера через EmailJS (как в 360), на отдельном шаблоне.
+  // Письма уходят с сервера по SMTP (api/enps, action send-emails) небольшими
+  // пачками: так не упираемся во время ответа функции. Не ушедшим письмо можно
+  // отправить повторно.
   const sendEmails = (targets, kind) => run('send', async () => {
-    const templateId = process.env.REACT_APP_EMAILJS_ENPS_TEMPLATE_ID;
-    if (!templateId) {
-      throw new Error('Не задан шаблон письма: добавьте REACT_APP_EMAILJS_ENPS_TEMPLATE_ID (см. инструкцию).');
-    }
-    const sentIds = [];
+    let sent = 0;
     let failed = 0;
-    for (const inv of targets) {
+    for (let i = 0; i < targets.length; i += SEND_CHUNK) {
+      const chunk = targets.slice(i, i + SEND_CHUNK);
       try {
-        const params = {
-          to_email: inv.email,
-          to_name: inv.fio,
-          link: buildEnpsLink(selectedId, inv.id),
-          survey_title: wave?.title || 'Опрос вовлечённости',
-          is_reminder: kind === 'reminder' ? 'true' : '',
-          reminder_message: kind === 'reminder' ? 'Напоминаем: пожалуйста, пройдите опрос по личной ссылке ниже.' : '',
-        };
-        await emailjs.send(
-          process.env.REACT_APP_EMAILJS_SERVICE_ID, templateId, params, process.env.REACT_APP_EMAILJS_PUBLIC_KEY
-        );
-        sentIds.push(inv.id);
+        const res = await enpsAdminCall(currentUser, {
+          action: 'send-emails', waveId: selectedId, inviteIds: chunk.map((t) => t.id), kind,
+        });
+        sent += res.sent || 0;
+        failed += res.failed || 0;
       } catch (err) {
-        console.error('[EnpsAdmin] EmailJS error for', inv.id, err);
-        failed += 1;
+        if (err.status === 503 || err.status === 401 || err.status === 403) throw err;
+        console.error('[EnpsAdmin] send chunk failed:', err);
+        failed += chunk.length;
       }
-      await sleep(SEND_DELAY_MS);
-    }
-    if (sentIds.length > 0) {
-      await enpsAdminCall(currentUser, { action: 'mark-sent', waveId: selectedId, inviteIds: sentIds, kind });
     }
     setMessage({
       type: failed ? 'error' : 'ok',
-      text: `Отправлено: ${sentIds.length}${failed ? `. Не ушло: ${failed} — повторите отправку, неотправленным письмо уйдёт ещё раз` : ''}.`,
+      text: `Отправлено: ${sent}${failed ? `. Не ушло: ${failed} — повторите отправку, неотправленным письмо уйдёт ещё раз` : ''}.`,
     });
   });
 
@@ -326,6 +313,10 @@ function EnpsAdmin({ currentUser, isSuperadminUser }) {
           </div>
         )}
       </div>
+
+      {status && status !== 'draft' && (
+        <EnpsResults waveId={selectedId} waveTitle={wave?.title} invitedCount={stats.invited} />
+      )}
 
       <div className="card">
         <h3>Рассылка</h3>

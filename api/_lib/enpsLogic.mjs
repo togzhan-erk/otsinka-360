@@ -1,4 +1,5 @@
 import { validateEnpsSubmission } from '../../src/enpsQuestions.js';
+import { buildInviteMessage } from './enpsMail.mjs';
 
 // Опрос вовлечённости (eNPS) — серверная логика БЕЗ привязки к req/res, чтобы
 // её можно было проверять тестом на подставной базе (scripts/enps-selftest.mjs).
@@ -244,7 +245,7 @@ export async function setWaveAccess(db, { waveId, emails }) {
   return { status: 'ok', allowedEmails: clean };
 }
 
-// Отметка «письмо отправлено» (само письмо уходит из браузера через EmailJS).
+// Отметка «письмо отправлено» (счётчики на приглашениях).
 export async function markSent(db, FieldValue, { waveId, inviteIds, kind }) {
   if (!Array.isArray(inviteIds) || inviteIds.length === 0) return { status: 'ok', marked: 0 };
   const ids = inviteIds.filter((id) => SECRET_RE.test(String(id))).slice(0, 2000);
@@ -261,4 +262,50 @@ export async function markSent(db, FieldValue, { waveId, inviteIds, kind }) {
     await batch.commit();
   }
   return { status: 'ok', marked };
+}
+
+// Отправка писем-приглашений и напоминаний по SMTP. transporter приходит
+// снаружи (в проде — nodemailer, в тесте — подставной), buildLink собирает
+// личную ссылку. Письма уходят только волне в статусе «Идёт» и только тем, кто
+// ещё не ответил; успешно отправленным сразу ставится отметка. Часть писем
+// может не уйти — это не ошибка всей пачки: возвращаем sent и failed.
+const MAX_SEND_PER_CALL = 20;
+
+export async function sendInviteEmails(db, FieldValue, { waveId, inviteIds, kind, transporter, from, buildLink }) {
+  const wRef = waveRef(db, waveId);
+  const wSnap = await wRef.get();
+  if (!wSnap.exists) return { status: 'notFound' };
+  const wave = wSnap.data();
+  if (wave.status !== 'open') return { status: 'invalid', error: 'Сначала откройте опрос: письма уходят только пока он идёт.' };
+  if (!Array.isArray(inviteIds)) return { status: 'invalid', error: 'Не выбраны получатели.' };
+
+  const ids = [...new Set(inviteIds.map(String).filter((id) => SECRET_RE.test(id)))];
+  if (ids.length > MAX_SEND_PER_CALL) return { status: 'invalid', error: `За один раз можно отправить не больше ${MAX_SEND_PER_CALL} писем.` };
+
+  const sentIds = [];
+  const failedIds = [];
+  const skippedIds = [];
+  for (const id of ids) {
+    const iRef = wRef.collection('invites').doc(id);
+    const snap = await iRef.get();
+    const inv = snap.exists ? snap.data() : null;
+    if (!inv || inv.used || !EMAIL_RE.test(String(inv.email || ''))) {
+      skippedIds.push(id);
+      continue;
+    }
+    try {
+      await transporter.sendMail(buildInviteMessage({
+        to: inv.email, name: inv.fio, link: buildLink(waveId, id),
+        title: wave.title, kind: kind === 'reminder' ? 'reminder' : 'invite', from,
+      }));
+      const patch = { sentCount: FieldValue.increment(1), lastSentAt: FieldValue.serverTimestamp() };
+      if (kind === 'reminder') patch.remindersCount = FieldValue.increment(1);
+      await iRef.update(patch);
+      sentIds.push(id);
+    } catch (err) {
+      console.error('[enps:send-emails] send failed for invite', id, err && err.message);
+      failedIds.push(id);
+    }
+  }
+  return { status: 'ok', sent: sentIds.length, failed: failedIds.length, skipped: skippedIds.length, failedIds };
 }
