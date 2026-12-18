@@ -32,13 +32,17 @@ const buildLink = (waveId, secret) => `${ENPS_BASE_URL}/?enps=${waveId}.${secret
 // SMTP-транспорт создаётся только при отправке и подгружает nodemailer лениво:
 // так публичная форма опроса работает, даже если почта ещё не настроена.
 async function createMailer() {
-  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM } = process.env;
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_REPLY_TO } = process.env;
   if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return { error: 'Почта не настроена: добавьте SMTP_HOST, SMTP_USER и SMTP_PASS в настройках Vercel.' };
   const nodemailer = (await import('nodemailer')).default;
   const port = Number(SMTP_PORT) || 465;
+  // 465 — сразу шифрованное соединение; на других портах (587) требуем STARTTLS,
+  // чтобы пароль никогда не ушёл по открытому каналу. Проверку сертификата
+  // не отключаем. SMTP_REPLY_TO — необязательный адрес для ответов сотрудников.
   const transporter = nodemailer.createTransport({
-    host: SMTP_HOST, port, secure: port === 465, auth: { user: SMTP_USER, pass: SMTP_PASS },
-  });
+    host: SMTP_HOST, port, secure: port === 465, requireTLS: port !== 465,
+    auth: { user: SMTP_USER, pass: SMTP_PASS },
+  }, SMTP_REPLY_TO ? { replyTo: SMTP_REPLY_TO } : undefined);
   return { transporter, from: SMTP_FROM || SMTP_USER };
 }
 
