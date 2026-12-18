@@ -47,6 +47,8 @@ function EnpsAdmin({ currentUser, isSuperadminUser }) {
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState(null); // { type: 'ok'|'error', text }
   const [pendingPeople, setPendingPeople] = useState(null);
+  const [newFio, setNewFio] = useState('');
+  const [newEmail, setNewEmail] = useState('');
   const [filter, setFilter] = useState('all');
   const [copiedId, setCopiedId] = useState(null);
   const [accessText, setAccessText] = useState('');
@@ -137,6 +139,29 @@ function EnpsAdmin({ currentUser, isSuperadminUser }) {
       type: 'ok',
       text: `Добавлено: ${res.added}. Пропущено дублей: ${dup}. Строк с ошибкой (нет ФИО или неверная почта): ${bad}.`,
     });
+  });
+
+  // Ручное добавление одного сотрудника (например, о ком забыли): тот же
+  // серверный импорт, поэтому дубли по почте и неверные адреса отсеиваются.
+  const handleAddOne = () => run('add', async () => {
+    const res = await enpsAdminCall(currentUser, {
+      action: 'import-invites', waveId: selectedId, people: [{ fio: newFio, email: newEmail }],
+    });
+    const reason = res.skipped?.[0]?.reason;
+    if (res.added === 1) {
+      setNewFio('');
+      setNewEmail('');
+      setMessage({
+        type: 'ok',
+        text: status === 'open'
+          ? 'Сотрудник добавлен. Нажмите «Отправить письма» в блоке «Рассылка» или скопируйте его личную ссылку в таблице.'
+          : 'Сотрудник добавлен.',
+      });
+    } else if (reason === 'duplicate') {
+      setMessage({ type: 'error', text: 'Сотрудник с такой почтой уже есть в списке.' });
+    } else {
+      setMessage({ type: 'error', text: 'Проверьте ФИО и почту: нужно имя и корректный адрес.' });
+    }
   });
 
   const handleStatus = (status) => run('status', async () => {
@@ -298,6 +323,19 @@ function EnpsAdmin({ currentUser, isSuperadminUser }) {
         </div>
         {status === 'draft' && stats.invited === 0 && (
           <p className="enps-note" style={{ marginTop: 10 }}>Начните с загрузки списка: колонки «ФИО» и «Email», по одному сотруднику в строке.</p>
+        )}
+
+        {status !== 'closed' && (
+          <div style={{ marginTop: 14 }}>
+            <div className="enps-note" style={{ marginBottom: 6 }}>Или добавьте одного сотрудника вручную:</div>
+            <div className="enps-toolbar">
+              <input className="enps-input" style={{ flex: '1 1 200px' }} placeholder="ФИО" value={newFio} onChange={(e) => setNewFio(e.target.value)} />
+              <input className="enps-input" style={{ flex: '1 1 220px' }} placeholder="Рабочая почта" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+              <button type="button" className="btn btn-secondary" disabled={!newFio.trim() || !newEmail.trim() || busy === 'add'} onClick={handleAddOne}>
+                <Plus size={16} strokeWidth={2} /> Добавить
+              </button>
+            </div>
+          </div>
         )}
 
         {pendingPeople && (

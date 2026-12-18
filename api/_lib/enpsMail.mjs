@@ -11,7 +11,7 @@ const REMINDER_KZ = 'Еске саламыз: төмендегі жеке сіл
 export function buildInviteMessage({ to, name, link, title, kind, from }) {
   const isReminder = kind === 'reminder';
   const surveyTitle = title || 'Опрос вовлечённости';
-  const subject = `${surveyTitle} / Қызметкерлердің қатысуы туралы сауалнама`;
+  const subject = `${surveyTitle} / Қызметкерлердің жұмысқа қызығушылығы туралы сауалнама`;
 
   const ru = [
     isReminder ? REMINDER_RU : null,
@@ -25,7 +25,7 @@ export function buildInviteMessage({ to, name, link, title, kind, from }) {
   const kz = [
     isReminder ? REMINDER_KZ : null,
     `Сәлеметсіз бе, ${name}!`,
-    'Сізді қызметкерлердің қатысуы туралы сауалнамадан өтуге шақырамыз. Шамамен 5 минут алады.',
+    'Сізді қызметкерлердің жұмысқа қызығушылығы туралы сауалнамаға қатысуға шақырамыз. Шамамен 5 минут алады.',
     'Сауалнама анонимді: жауаптарыңыз аты-жөніңізбен және поштаңызбен байланыстырылмайды. Сілтеме жеке, оны ешкімге жібермеңіз.',
     `Сауалнамадан өту: ${link}`,
     'Пікіріңізбен бөліскеніңіз үшін рахмет.',

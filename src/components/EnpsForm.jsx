@@ -152,7 +152,7 @@ function EnpsForm({ token, info }) {
           <Lock size={18} strokeWidth={2} />
           <div>
             <strong>{t.anonTitle}</strong>
-            <p>{t.anonText}</p>
+            {t.anonText && <p>{t.anonText}</p>}
           </div>
         </div>
 
